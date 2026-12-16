@@ -1,228 +1,80 @@
-<!DOCTYPE html><html><head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PaTHos Virtual Platform Documentation</title>
-    <!-- Tailwind CSS with production optimization -->
-    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    },
-                }
-            }
-        }
-    </script>
-    <!-- Favicon -->
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2316a34a'%3E%3Cpath d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/%3E%3C/svg%3E"/>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-</head><body class="bg-gray-50">
-<main class="max-w-4xl mx-auto p-6">
-<div class="flex justify-between items-center border-b border-white/15 pb-4 mb-6">
-<h1 class="text-2xl font-bold">c25-integrity-run</h1>
-<button onclick="m.style.display='flex';q.focus()" class="px-3 py-1.5 rounded bg-white/10 border border-white/20 text-xs">AI Prompt</button>
-</div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">integrity_run.sh</div><pre class="text-xs whitespace-pre-wrap opacity-80">#!/usr/bin/env bash
-set -euo pipefail
-ROOT=&quot;$(cd &quot;$(dirname &quot;${BASH_SOURCE[0]}&quot;)/..&quot; &amp;&amp; pwd)&quot;
-cd &quot;$ROOT&quot;
-TS=&quot;$(date +%Y%m%d_%H%M%S)&quot;
-REPORT_DIR=&quot;$ROOT/reports&quot;
-ART_DIR=&quot;$ROOT/artifacts&quot;
-mkdir -p &quot;$REPORT_DIR&quot; &quot;$ART_DIR&quot;
-# Output files
-FILELIST=&quot;$REPORT_DIR/integrity_filelist_${TS}.txt&quot;
-MANIFEST=&quot;$REPORT_DIR/integrity_manifest_${TS}.sha256&quot;
-SUMMARY=&quot;$REPORT_DIR/integrity_summary_${TS}.txt&quot;
-BUNDLE=&quot;$ART_DIR/integrity_bundle_${TS}.tar.gz&quot;
-# What to include/exclude (tweak if you need broader evidence dirs)
-EXCLUDES=(
-  &quot;./.git&quot;
-  &quot;./node_modules&quot;
-  &quot;./.next&quot;
-  &quot;./dist&quot;
-  &quot;./build&quot;
-  &quot;./artifacts&quot;
-  &quot;./reports&quot;
-)
-# Build find prune expression
-PRUNE_EXPR=()
-for ex in &quot;${EXCLUDES[@]}&quot;; do
-  PRUNE_EXPR+=( -path &quot;$ex&quot; -o -path &quot;${ex}/*&quot; -o )
-done
-# drop trailing -o
-unset &#x27;PRUNE_EXPR[${#PRUNE_EXPR[@]}-1]&#x27;
-echo &quot;[*] Integrity run @ $TS&quot;
-echo &quot;[*] Root: $ROOT&quot;
-# 1) Deterministic file list (sorted)
-echo &quot;[*] Building file list...&quot;
-# shellcheck disable=SC2016
-find . \
-  \( &quot;${PRUNE_EXPR[@]}&quot; \) -prune -o \
-  -type f -print0 \
-| sort -z \
-| while IFS= read -r -d &#x27;&#x27; f; do
-    # size + path (stable)
-    sz=&quot;$(wc -c &lt; &quot;$f&quot; 2&gt;/dev/null || echo 0)&quot;
-    printf &quot;%s\t%s\n&quot; &quot;$sz&quot; &quot;$f&quot;
-  done &gt; &quot;$FILELIST&quot;
-# 2) Hash manifest (SHA-256) based on the sorted list above
-echo &quot;[*] Hashing (sha256)... this is the heavy step.&quot;
-cut -f2- &quot;$FILELIST&quot; | while IFS= read -r f; do
-  sha256sum &quot;$f&quot;
-done &gt; &quot;$MANIFEST&quot;
-# 3) Summary
-echo &quot;[*] Writing summary...&quot;
-COUNT=&quot;$(wc -l &lt; &quot;$FILELIST&quot; | tr -d &#x27; &#x27;)&quot;
-TOTAL_BYTES=&quot;$(awk -F&#x27;\t&#x27; &#x27;{s+=$1} END{printf &quot;%.0f&quot;, s}&#x27; &quot;$FILELIST&quot; 2&gt;/dev/null || echo 0)&quot;
-{
-  echo &quot;INTEGRITY RUN SUMMARY&quot;
-  echo &quot;Timestamp: $TS&quot;
-  echo &quot;Root: $ROOT&quot;
-  echo &quot;Files hashed: $COUNT&quot;
-  echo &quot;Total bytes: $TOTAL_BYTES&quot;
-  echo
-  echo &quot;Outputs:&quot;
-  echo &quot;  Filelist : $FILELIST&quot;
-  echo &quot;  Manifest : $MANIFEST&quot;
-} &gt; &quot;$SUMMARY&quot;
-# 4) Bundle outputs (manifest + summary + filelist)
-echo &quot;[*] Packaging artifacts...&quot;
-tar -czf &quot;$BUNDLE&quot; \
-  &quot;$(basename &quot;$FILELIST&quot;)&quot; \
-  &quot;$(basename &quot;$MANIFEST&quot;)&quot; \
-  &quot;$(basename &quot;$SUMMARY&quot;)&quot; \
-  -C &quot;$REPORT_DIR&quot; .
-# That tar line above may include extra if run from wrong CWD; safer explicit:
-rm -f &quot;$BUNDLE&quot;
-tar -czf &quot;$BUNDLE&quot; -C &quot;$REPORT_DIR&quot; \
-  &quot;$(basename &quot;$FILELIST&quot;)&quot; \
-  &quot;$(basename &quot;$MANIFEST&quot;)&quot; \
-  &quot;$(basename &quot;$SUMMARY&quot;)&quot;
-echo &quot;✅ Integrity complete&quot;
-echo &quot;   $SUMMARY&quot;
-echo &quot;   $MANIFEST&quot;
-echo &quot;   $BUNDLE&quot;
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>c25-integrity-run | Constellation-25 &amp; AiMetaverse</title>
+  
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+    <meta http-equiv="refresh" content="0; url=https://docs.github.com/pages" />
+    <link rel="icon" type="image/x-icon" href="https://github.io/favicon.ico" />
+    <link type="text/css" href="https://github.io/css/pages.css" media="all" rel="stylesheet">
 
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=integrity_run.sh
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">package-lock.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;name&quot;: &quot;c25-integrity-run&quot;,
-  &quot;version&quot;: &quot;1.0.0&quot;,
-  &quot;lockfileVersion&quot;: 3,
-  &quot;requires&quot;: true,
-  &quot;packages&quot;: {
-    &quot;&quot;: {
-      &quot;name&quot;: &quot;c25-integrity-run&quot;,
-      &quot;version&quot;: &quot;1.0.0&quot;,
-      &quot;license&quot;: &quot;MIT&quot;
-    }
-  }
-}
+    <!-- Begin Jekyll SEO tag v2.8.0 -->
 
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=package-lock.json
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">package.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;name&quot;: &quot;c25-integrity-run&quot;,
-  &quot;version&quot;: &quot;1.0.0&quot;,
-  &quot;description&quot;: &quot;C25 Constellation25 module - c25-integrity-run&quot;,
-  &quot;main&quot;: &quot;index.js&quot;,
-  &quot;scripts&quot;: {
-    &quot;start&quot;: &quot;node index.js 2&gt;/dev/null || bash run.sh&quot;,
-    &quot;test&quot;: &quot;bash tests/test.sh 2&gt;/dev/null || echo &#x27;no tests&#x27;&quot;,
-    &quot;build&quot;: &quot;bash src/build.sh 2&gt;/dev/null || echo &#x27;built&#x27;&quot;
-  },
-  &quot;author&quot;: &quot;Cygel White / FacePrintPay&quot;,
-  &quot;license&quot;: &quot;MIT&quot;,
-  &quot;c25&quot;: {
-    &quot;agent&quot;: &quot;c25-integrity-run&quot;,
-    &quot;system&quot;: &quot;Constellation25&quot;,
-    &quot;pathos&quot;: &quot;http://localhost:3000&quot;
-  }
-}
+<meta name="generator" content="Jekyll v3.10.0" />
+<meta property="og:title" content="GitHub Pages" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live." />
+<meta property="og:description" content="Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live." />
+<link rel="canonical" href="https://pages.github.com/" />
+<meta property="og:url" content="https://pages.github.com/" />
+<meta property="og:site_name" content="GitHub Pages" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta property="twitter:title" content="GitHub Pages" />
+<meta name="twitter:site" content="@github" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","description":"Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live.","headline":"GitHub Pages","name":"GitHub Pages","url":"https://pages.github.com/"}</script>
+<!-- End Jekyll SEO tag -->
 
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=package.json
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">vercel.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;version&quot;: 2,
-  &quot;buildCommand&quot;: &quot;&quot;,
-  &quot;outputDirectory&quot;: &quot;.&quot;,
-  &quot;cleanUrls&quot;: true,
-  &quot;trailingSlash&quot;: false
-}
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">.aios/blueprint.md</div><pre class="text-xs whitespace-pre-wrap opacity-80"># AI OS Blueprint for c25-integrity-run
+  
+  
+  <style>
+    .c25-topbar { position:sticky; top:0; z-index:999; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 20px; background:rgba(7,10,20,0.9); backdrop-filter:blur(12px); border-bottom:1px solid rgba(148,163,184,0.18); }
+    .c25-topbar a { color:#e2e8f0; text-decoration:none; font-size:0.85rem; font-weight:600; padding:6px 12px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); }
+    .c25-topbar a.btn-obs { background:#7c3aed; border-color:#7c3aed; color:#fff; }
+    .c25-topbar a.btn-grp { background:#0d9488; border-color:#0d9488; color:#fff; }
+    .c25-wrap { max-width:1080px; margin:0 auto; padding:2.2rem 1.25rem; }
+    .c25-box { background:rgba(15,23,42,0.82); border:1px solid rgba(148,163,184,0.18); border-radius:16px; padding:1.6rem; margin-bottom:1.25rem; }
+    .c25-badge { display:inline-block; padding:4px 12px; border-radius:999px; border:1px solid #38bdf8; color:#38bdf8; font-size:0.78rem; font-weight:600; margin-bottom:0.75rem; }
+    .c25-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:1.1rem; }
+  </style>
+</head>
+<body>
+  <header class="c25-topbar">
+    <div><strong>CONSTELLATION-25</strong> <span style="color:#38bdf8;">// c25-integrity-run</span></div>
+    <nav style="display:flex;flex-wrap:wrap;gap:8px;">
+      <a href="https://github.io" target="_blank">AiMetaverse Live</a>
+      <a class="btn-obs" href="https://github.ioc25-integrity-run&repo=FacePrintPay/c25-integrity-run" target="_blank">Obsidian WebView &nearr;</a>
+      <a class="btn-grp" href="https://github.ioc25-integrity-run&repo=FacePrintPay/c25-integrity-run" target="_blank">System Graph &nearr;</a>
+      <a href="canvas.html">AIOS Canvas</a>
+      <a href="sponsorship.html">Sponsorship</a>
+    </nav>
+  </header>
 
-Project:
-- c25-integrity-run
-- AI OS runtime
+  <main class="c25-wrap">
+    <section class="c25-box">
+      <div class="c25-badge">LAYER_2_DOMAIN_ENGINES &bull; Apache-2.0</div>
+      
+      <h1 style="margin:0.25rem 0 0.6rem;font-size:2rem;">c25-integrity-run</h1>
+      <p style="opacity:0.88;font-size:1.05rem;line-height:1.6;">Sovereign AIOS module for FacePrintPay/c25-integrity-run.</p>
+      <p style="font-size:0.9rem;opacity:0.8;"><strong>Repository:</strong> <code>FacePrintPay/c25-integrity-run</code> &bull; <strong>Stack:</strong> <code>HTML • JS • Python • SQL</code></p>
+    </section>
 
-Primary agents:
-1. Security controls
-2. Memory orchestration
-3. Tool routing
-4. Governed execution
-
-Operational loop:
-Plan -&gt; Reason -&gt; Tool -&gt; Validate -&gt; Repeat
-
-Governance:
-- sandbox risky shell actions
-- require human approval for high-risk operations
-- keep memory, logs, and state audited
-- validate every tool invocation
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">.aios/manifest.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;project&quot;: &quot;c25-integrity-run&quot;,
-  &quot;tagline&quot;: &quot;AI OS runtime&quot;,
-  &quot;ai_os&quot;: true,
-  &quot;layers&quot;: {
-    &quot;ui&quot;: [&quot;TypeScript&quot;, &quot;HTML&quot;, &quot;CSS&quot;],
-    &quot;orchestration&quot;: [&quot;Python&quot;, &quot;Agent loops&quot;, &quot;Memory&quot;, &quot;Model routing&quot;],
-    &quot;system_engine&quot;: [&quot;C++&quot;, &quot;Rust&quot;, &quot;Vector DB&quot;, &quot;LLM runtime&quot;],
-    &quot;kernel_core&quot;: [&quot;C&quot;, &quot;Assembly&quot;, &quot;HAL&quot;, &quot;MMU&quot;]
-  },
-  &quot;agents&quot;: [
-    &quot;Security controls&quot;,
-    &quot;Memory orchestration&quot;,
-    &quot;Tool routing&quot;,
-    &quot;Governed execution&quot;
-  ]
-}
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">prompts/aios_core.md</div><pre class="text-xs whitespace-pre-wrap opacity-80"># AI OS Prompt Layer for c25-integrity-run
-
-Operational directive:
-- Reason before action
-- Validate tool output
-- Maintain human approval for risky operations
-- Prefer modular solutions
-- Preserve memory and context integrity
-- Keep all state changes auditable
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">scripts/aios_bootstrap.sh</div><pre class="text-xs whitespace-pre-wrap opacity-80">#!/usr/bin/env bash
-set -euo pipefail
-
-echo &quot;AI OS bootstrap initiated for c25-integrity-run&quot;
-echo &quot;Plan -&gt; Reason -&gt; Tool -&gt; Validate -&gt; Repeat&quot;
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">tests/test.sh</div><pre class="text-xs whitespace-pre-wrap opacity-80">#!/data/data/com.termux/files/usr/bin/bash
-echo &quot;🧪 Testing: c25-integrity-run&quot;
-# Test 1: Module exists
-[ -f &quot;$(dirname $0)/../run.sh&quot; ] || [ -f &quot;$(dirname $0)/../index.js&quot; ] &amp;&amp;     echo &quot;✅ Entry point exists&quot; || echo &quot;❌ No entry point&quot;
-# Test 2: PATHOS connection
-curl -s --max-time 3 http://localhost:3000/api/proxy &gt; /dev/null &amp;&amp;     echo &quot;✅ PATHOS connected&quot; || echo &quot;⚠️  PATHOS offline&quot;
-echo &quot;✅ c25-integrity-run tests done&quot;
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=test.sh
-</pre></div></main>
-<div id="m" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-<div class="w-full max-w-xl rounded-xl border border-white/20 bg-slate-950 p-4 flex flex-col gap-3 max-h-[80vh]">
-<div class="flex justify-between items-center border-b border-white/10 pb-2">
-<span class="font-bold text-sm">c25-integrity-run // AI Prompt</span>
-<button onclick="m.style.display='none'" class="text-xs px-2 py-1 border border-white/20 rounded">X</button>
-</div>
-<div id="log" class="overflow-y-auto text-xs space-y-2 min-h-[150px] opacity-90"><div>Prompt ready. Search codebase or ask about functions:</div></div>
-<div class="flex gap-2">
-<input id="q" autofocus onkeydown="if(event.key==='Enter')ask()" placeholder="Ask c25-integrity-run..." class="flex-1 bg-black border border-white/20 rounded px-3 py-2 text-sm">
-<button onclick="ask()" class="bg-white text-black font-bold px-4 py-2 rounded text-sm">Send</button>
-</div></div></div>
-<script id="db" type="application/json">[{"path": "integrity_run.sh", "content": "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")/..\" && pwd)\"\ncd \"$ROOT\"\nTS=\"$(date +%Y%m%d_%H%M%S)\"\nREPORT_DIR=\"$ROOT/reports\"\nART_DIR=\"$ROOT/artifacts\"\nmkdir -p \"$REPORT_DIR\" \"$ART_DIR\"\n# Output files\nFILELIST=\"$REPORT_DIR/integrity_filelist_${TS}.txt\"\nMANIFEST=\"$REPORT_DIR/integrity_manifest_${TS}.sha256\"\nSUMMARY=\"$REPORT_DIR/integrity_summary_${TS}.txt\"\nBUNDLE=\"$ART_DIR/integrity_bundle_${TS}.tar.gz\"\n# What to include/exclude (tweak if you need broader evidence dirs)\nEXCLUDES=(\n  \"./.git\"\n  \"./node_modules\"\n  \"./.next\"\n  \"./dist\"\n  \"./build\"\n  \"./artifacts\"\n  \"./reports\"\n)\n# Build find prune expression\nPRUNE_EXPR=()\nfor ex in \"${EXCLUDES[@]}\"; do\n  PRUNE_EXPR+=( -path \"$ex\" -o -path \"${ex}/*\" -o )\ndone\n# drop trailing -o\nunset 'PRUNE_EXPR[${#PRUNE_EXPR[@]}-1]'\necho \"[*] Integrity run @ $TS\"\necho \"[*] Root: $ROOT\"\n# 1) Deterministic file list (sorted)\necho \"[*] Building file list...\"\n# shellcheck disable=SC2016\nfind . \\\n  \\( \"${PRUNE_EXPR[@]}\" \\) -prune -o \\\n  -type f -print0 \\\n| sort -z \\\n| while IFS= read -r -d '' f; do\n    # size + path (stable)\n    sz=\"$(wc -c < \"$f\" 2>/dev/null || echo 0)\"\n    printf \"%s\\t%s\\n\" \"$sz\" \"$f\"\n  done > \"$FILELIST\"\n# 2) Hash manifest (SHA-256) based on the sorted list above\necho \"[*] Hashing (sha256)... this is the heavy step.\"\ncut -f2- \"$FILELIST\" | while IFS= read -r f; do\n  sha256sum \"$f\"\ndone > \"$MANIFEST\"\n# 3) Summary\necho \"[*] Writing summary...\"\nCOUNT=\"$(wc -l < \"$FILELIST\" | tr -d ' ')\"\nTOTAL_BYTES=\"$(awk -F'\\t' '{s+=$1} END{printf \"%.0f\", s}' \"$FILELIST\" 2>/dev/null || echo 0)\"\n{\n  echo \"INTEGRITY RUN SUMMARY\"\n  echo \"Timestamp: $TS\"\n  echo \"Root: $ROOT\"\n  echo \"Files hashed: $COUNT\"\n  echo \"Total bytes: $TOTAL_BYTES\"\n  echo\n  echo \"Outputs:\"\n  echo \"  Filelist : $FILELIST\"\n  echo \"  Manifest : $MANIFEST\"\n} > \"$SUMMARY\"\n# 4) Bundle outputs (manifest + summary + filelist)\necho \"[*] Packaging artifacts...\"\ntar -czf \"$BUNDLE\" \\\n  \"$(basename \"$FILELIST\")\" \\\n  \"$(basename \"$MANIFEST\")\" \\\n  \"$(basename \"$SUMMARY\")\" \\\n  -C \"$REPORT_DIR\" .\n# That tar line above may include extra if run from wrong CWD; safer explicit:\nrm -f \"$BUNDLE\"\ntar -czf \"$BUNDLE\" -C \"$REPORT_DIR\" \\\n  \"$(basename \"$FILELIST\")\" \\\n  \"$(basename \"$MANIFEST\")\" \\\n  \"$(basename \"$SUMMARY\")\"\necho \"\u2705 Integrity complete\"\necho \"   $SUMMARY\"\necho \"   $MANIFEST\"\necho \"   $BUNDLE\"\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=integrity_run.sh\n"}, {"path": "package-lock.json", "content": "{\n  \"name\": \"c25-integrity-run\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"c25-integrity-run\",\n      \"version\": \"1.0.0\",\n      \"license\": \"MIT\"\n    }\n  }\n}\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=package-lock.json\n"}, {"path": "package.json", "content": "{\n  \"name\": \"c25-integrity-run\",\n  \"version\": \"1.0.0\",\n  \"description\": \"C25 Constellation25 module - c25-integrity-run\",\n  \"main\": \"index.js\",\n  \"scripts\": {\n    \"start\": \"node index.js 2>/dev/null || bash run.sh\",\n    \"test\": \"bash tests/test.sh 2>/dev/null || echo 'no tests'\",\n    \"build\": \"bash src/build.sh 2>/dev/null || echo 'built'\"\n  },\n  \"author\": \"Cygel White / FacePrintPay\",\n  \"license\": \"MIT\",\n  \"c25\": {\n    \"agent\": \"c25-integrity-run\",\n    \"system\": \"Constellation25\",\n    \"pathos\": \"http://localhost:3000\"\n  }\n}\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=package.json\n"}, {"path": "vercel.json", "content": "{\n  \"version\": 2,\n  \"buildCommand\": \"\",\n  \"outputDirectory\": \".\",\n  \"cleanUrls\": true,\n  \"trailingSlash\": false\n}\n"}, {"path": ".aios/blueprint.md", "content": "# AI OS Blueprint for c25-integrity-run\n\nProject:\n- c25-integrity-run\n- AI OS runtime\n\nPrimary agents:\n1. Security controls\n2. Memory orchestration\n3. Tool routing\n4. Governed execution\n\nOperational loop:\nPlan -> Reason -> Tool -> Validate -> Repeat\n\nGovernance:\n- sandbox risky shell actions\n- require human approval for high-risk operations\n- keep memory, logs, and state audited\n- validate every tool invocation\n"}, {"path": ".aios/manifest.json", "content": "{\n  \"project\": \"c25-integrity-run\",\n  \"tagline\": \"AI OS runtime\",\n  \"ai_os\": true,\n  \"layers\": {\n    \"ui\": [\"TypeScript\", \"HTML\", \"CSS\"],\n    \"orchestration\": [\"Python\", \"Agent loops\", \"Memory\", \"Model routing\"],\n    \"system_engine\": [\"C++\", \"Rust\", \"Vector DB\", \"LLM runtime\"],\n    \"kernel_core\": [\"C\", \"Assembly\", \"HAL\", \"MMU\"]\n  },\n  \"agents\": [\n    \"Security controls\",\n    \"Memory orchestration\",\n    \"Tool routing\",\n    \"Governed execution\"\n  ]\n}\n"}, {"path": "prompts/aios_core.md", "content": "# AI OS Prompt Layer for c25-integrity-run\n\nOperational directive:\n- Reason before action\n- Validate tool output\n- Maintain human approval for risky operations\n- Prefer modular solutions\n- Preserve memory and context integrity\n- Keep all state changes auditable\n"}, {"path": "scripts/aios_bootstrap.sh", "content": "#!/usr/bin/env bash\nset -euo pipefail\n\necho \"AI OS bootstrap initiated for c25-integrity-run\"\necho \"Plan -> Reason -> Tool -> Validate -> Repeat\"\n"}, {"path": "tests/test.sh", "content": "#!/data/data/com.termux/files/usr/bin/bash\necho \"\ud83e\uddea Testing: c25-integrity-run\"\n# Test 1: Module exists\n[ -f \"$(dirname $0)/../run.sh\" ] || [ -f \"$(dirname $0)/../index.js\" ] &&     echo \"\u2705 Entry point exists\" || echo \"\u274c No entry point\"\n# Test 2: PATHOS connection\ncurl -s --max-time 3 http://localhost:3000/api/proxy > /dev/null &&     echo \"\u2705 PATHOS connected\" || echo \"\u26a0\ufe0f  PATHOS offline\"\necho \"\u2705 c25-integrity-run tests done\"\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=test.sh\n"}]</script>
-<script>
-const DB=JSON.parse(db.textContent);q.focus();
-function ask(){const v=q.value.trim();if(!v)return;q.value='';log.innerHTML+=`<div class="p-2 bg-white/10 rounded"><b>You:</b> ${v}</div>`;const h=DB.filter(f=>f.path.toLowerCase().includes(v.toLowerCase())||f.content.toLowerCase().includes(v.toLowerCase()));log.innerHTML+=`<div class="p-2 bg-white/5 rounded whitespace-pre-wrap">${h.length?h.slice(0,2).map(x=>x.path+':\n'+x.content.slice(0,400)).join('\n\n'):'Files: '+DB.map(x=>x.path).join(', ')}</div>`;log.scrollTop=log.scrollHeight;}
-</script></body></html>
+    <div class="c25-cols">
+      <section class="c25-box">
+        <h2 style="margin-top:0;font-size:1.15rem;color:#38bdf8;">Node Purpose &amp; End-User Context</h2>
+        <p style="opacity:0.85;font-size:0.93rem;line-height:1.55;">Provides verified web portal, API endpoints, and AIOS mesh integration for c25-integrity-run.</p>
+      </section>
+      <section class="c25-box">
+        <h2 style="margin-top:0;font-size:1.15rem;color:#38bdf8;">Chained Runtime &amp; Manifests</h2>
+        <p style="font-size:0.88rem;line-height:1.65;">
+          <strong>Entrypoint Chain:</strong> <code>./entrypoint_chain.sh</code><br/>
+          <strong>Control Plane:</strong> <code>.aios/manifest.json</code> &bull; <code>BUILD_MANIFEST.json</code><br/>
+          <strong>Notebook:</strong> <code>notebooks/c25-integrity-run_aios.ipynb</code>
+        </p>
+      </section>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
